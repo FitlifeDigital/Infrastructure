@@ -19,6 +19,25 @@ services:
     networks:
       - fitlife-net
 
+  trainingplan-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
+      POSTGRES_DB: trainingplans
+    ports:
+      - "5434:5432"
+    volumes:
+      - trainingplan-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d trainingplans"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - fitlife-net
+
   rabbitmq:
     image: rabbitmq:3-management-alpine
     restart: unless-stopped
@@ -109,6 +128,22 @@ services:
     networks:
       - fitlife-net
 
+  trainingplan-service:
+    build:
+      context: ../TrainingPlanService
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "5065:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__TrainingPlanDb: "Host=trainingplan-db;Port=5432;Database=trainingplans;Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-dev}"
+    depends_on:
+      trainingplan-db:
+        condition: service_healthy
+    networks:
+      - fitlife-net
+
   # --- API-Gateway (YARP) & Frontend (Blazor) ---
   api-gateway:
     build:
@@ -124,6 +159,7 @@ services:
       - member-service
       - activity-service
       - followup-service
+      - trainingplan-service
     networks:
       - fitlife-net
 
@@ -154,3 +190,4 @@ networks:
 
 volumes:
   member-db-data:
+  trainingplan-db-data:

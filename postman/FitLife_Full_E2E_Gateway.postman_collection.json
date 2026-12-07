@@ -11,6 +11,7 @@
     { "key": "trainerToken", "value": "" },
     { "key": "theisToken", "value": "" },
     { "key": "caseId", "value": "" },
+    { "key": "planId", "value": "" },
     { "key": "fifteenDaysAgoUtc", "value": "" }
   ],
   "item": [
@@ -264,6 +265,51 @@
       "request": {
         "method": "GET",
         "url": "{{gatewayUrl}}/api/followups/member/{{theisId}}"
+      }
+    },
+    {
+      "name": "E2E-11 - TrainingPlanService: Genstartsplan oprettes i PostgreSQL (3 lette pas)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Træningsplan oprettet (201 Created)', () => pm.response.to.have.status(201));",
+              "const plan = pm.response.json();",
+              "pm.expect(plan.status).to.eql('Active');",
+              "pm.collectionVariables.set('planId', plan.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{ \"memberId\": \"{{theisId}}\", \"name\": \"Genstartsuge (3 lette pas)\", \"exercises\": [{ \"name\": \"Let fuld krop\", \"sets\": 3, \"reps\": 10 }] }"
+        },
+        "url": "{{gatewayUrl}}/api/trainingplans"
+      }
+    },
+    {
+      "name": "E2E-12 - TrainingPlanService: Theis sætter sin plan på pause uden at miste fremgang",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Plan sat på pause (200 OK)', () => pm.response.to.have.status(200));",
+              "pm.expect(pm.response.json().status).to.eql('Paused');"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "url": "{{gatewayUrl}}/api/trainingplans/{{planId}}/pause"
       }
     }
   ]
