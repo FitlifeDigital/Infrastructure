@@ -21,6 +21,8 @@ docker compose up --build -d
 | **`identity-service`** | ASP.NET Core (.NET 9) | `http://localhost:5058` | `http://identity-service:8080` | Login (`POST /auth/login`) og udstedelse af HS256 JWT |
 | **`member-service`** | ASP.NET Core + EF Core | `http://localhost:5057` | `http://member-service:8080` | Medlem, trænerrelation, GDPR-samtykke & 2012-adapter |
 | **`member-db`** | PostgreSQL 17 | `localhost:5433` | `member-db:5432` | Dedikeret database for `MemberService` (database-per-service) |
+| **`trainingplan-service`** | ASP.NET Core + EF Core | `http://localhost:5065` | `http://trainingplan-service:8080` | Træningsplaner, pause- og genstartsflow |
+| **`trainingplan-db`** | PostgreSQL 17 | `localhost:5434` | `trainingplan-db:5432` | Dedikeret database for `TrainingPlanService` (database-per-service) |
 | **`activity-service`** | ASP.NET Core (.NET 9) | `http://localhost:5222` | `http://activity-service:8080` | Aktivitetsregistrering og 14-dages inaktivitetspolitik |
 | **`followup-service`** | ASP.NET Core (.NET 9) | `http://localhost:5039` | `http://followup-service:8080` | Opfølgningssager (*"Trænger til et skub"*) og personlige skub |
 | **`rabbitmq`** | RabbitMQ 3 Management | `http://localhost:15672` | `rabbitmq:5672` | Asynkron message broker (`guest` / `guest` i web-UI) |
@@ -43,10 +45,12 @@ flowchart TB
 
         ID["identity-service<br/>JWT Udstedelse (:5058 -> :8080)"]
         MS["member-service<br/>Medlemskab &amp; 2012-Adapter (:5057 -> :8080)"]
+        TP["trainingplan-service<br/>Træningsplan &amp; Pause (:5065 -> :8080)"]
         AS["activity-service<br/>Aktivitet &amp; 14-dages regel (:5222 -> :8080)"]
         FS["followup-service<br/>Opfølgning &amp; Skub (:5039 -> :8080)"]
 
-        DB[("member-db<br/>PostgreSQL 17 (:5433 -> :5432)")]
+        MDB[("member-db<br/>PostgreSQL 17 (:5433 -> :5432)")]
+        TPDB[("trainingplan-db<br/>PostgreSQL 17 (:5434 -> :5432)")]
         MQ[["rabbitmq<br/>Message Broker (:5672 / UI :15672)"]]
     end
 
@@ -56,10 +60,12 @@ flowchart TB
 
     GW -->|"/auth/*"| ID
     GW -->|"/api/members/* &amp; /api/trainers/*"| MS
+    GW -->|"/api/trainingplans/*"| TP
     GW -->|"/activities/* &amp; /members/*/status"| AS
     GW -->|"/api/followups/*"| FS
 
-    MS -->|"EF Core / TCP"| DB
+    MS -->|"EF Core / TCP"| MDB
+    TP -->|"EF Core / TCP"| TPDB
     AS -.->|"Event: MedlemBlevInaktiv (AMQP)"| MQ
     MQ -.->|"Subscribe (AMQP)"| FS
     FS -->|"GET /api/members/{id}"| MS
@@ -77,3 +83,6 @@ flowchart TB
 - `GET  http://localhost:8000/members/{id}/status` → `activity-service`
 - `POST http://localhost:8000/api/followups/inactive` → `followup-service`
 - `GET  http://localhost:8000/api/followups/trainer/{trainerId}` → `followup-service`
+- `POST http://localhost:8000/api/trainingplans` → `trainingplan-service`
+- `POST http://localhost:8000/api/trainingplans/{id}/pause` → `trainingplan-service`
+- `POST http://localhost:8000/api/trainingplans/{id}/resume` → `trainingplan-service`
