@@ -7,7 +7,7 @@ EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
-		Release|Any CPU = Release
+		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{4C7E2B19-8A3F-4D51-9E20-6B1A4F8C3D92}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
