@@ -1,5 +1,5 @@
 services:
-  # --- Infrastruktur: Database & Message Broker ---
+  # --- Infrastruktur: Databaser & Message Broker (kun bundet til 127.0.0.1 på host) ---
   member-db:
     image: postgres:17
     restart: unless-stopped
@@ -8,11 +8,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
       POSTGRES_DB: ${POSTGRES_DB:-members}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - member-db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d members"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-members}"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -27,11 +27,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
       POSTGRES_DB: trainingplans
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - trainingplan-db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d trainingplans"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d trainingplans"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -41,12 +41,9 @@ services:
   rabbitmq:
     image: rabbitmq:3-management-alpine
     restart: unless-stopped
-    environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -55,14 +52,14 @@ services:
     networks:
       - fitlife-net
 
-  # --- Microservices ---
+  # --- Microservices (interne på fitlife-net; direkte porte kun åbne på 127.0.0.1) ---
   identity-service:
     build:
       context: ../IdentityService
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "5058:8080"
+      - "127.0.0.1:5058:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
@@ -78,7 +75,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "5057:8080"
+      - "127.0.0.1:5057:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__MemberDb: "Host=member-db;Port=5432;Database=${POSTGRES_DB:-members};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-dev}"
@@ -97,11 +94,14 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "5222:8080"
+      - "127.0.0.1:5222:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       RabbitMq__Host: "rabbitmq"
       RabbitMq__Port: "5672"
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -114,12 +114,15 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "5039:8080"
+      - "127.0.0.1:5039:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       RabbitMq__Host: "rabbitmq"
       RabbitMq__Port: "5672"
       Services__Member: "http://member-service:8080"
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -134,24 +137,27 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "5065:8080"
+      - "127.0.0.1:5065:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__TrainingPlanDb: "Host=trainingplan-db;Port=5432;Database=trainingplans;Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-dev}"
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
     depends_on:
       trainingplan-db:
         condition: service_healthy
     networks:
       - fitlife-net
 
-  # --- API-Gateway (YARP) & Frontend (Blazor) ---
+  # --- Offentlige indgangspunkter (API-Gateway & Blazor Frontend) ---
   api-gateway:
     build:
       context: ./ApiGateway
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "8000:8080"
+      - "${GATEWAY_PORT:-8000}:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
     depends_on:
@@ -169,7 +175,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "5100:8080"
+      - "${FRONTEND_PORT:-5100}:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       Services__Identity: "http://api-gateway:8080"
