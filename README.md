@@ -86,3 +86,37 @@ flowchart TB
 - `POST http://localhost:8000/api/trainingplans` → `trainingplan-service`
 - `POST http://localhost:8000/api/trainingplans/{id}/pause` → `trainingplan-service`
 - `POST http://localhost:8000/api/trainingplans/{id}/resume` → `trainingplan-service`
+
+---
+
+## Deploy til Azure (Azure for Students)
+
+Hele platformen (alle 10 containere) kan køres på én **Azure Linux Virtual Machine** med følgende anbefalede opsætning:
+
+### 1. Opret VM i Azure Portal
+- **Image:** `Ubuntu Server 24.04 LTS (x64)`
+- **Size:** `Standard_B2s` eller `Standard_B2ats_v2` (2 vCPU, 4 GB RAM – dækkes af Azure for Students)
+- **Inbound Port Rules (Network Security Group):**
+  - `22 (SSH)`
+  - `80 (HTTP)` – til Blazor-frontenden (`FRONTEND_PORT=80`)
+  - `8000 (TCP)` – til YARP API-Gatewayen og `/status`
+  - *(Alle databaser, RabbitMQ og interne microservices er bundet til `127.0.0.1` i `docker-compose.yml` og er dermed aldrig eksponeret direkte mod internettet).*
+- **DNS-navn (valgfrit, giver et pænt link til rapportens forside):** Gå ind på VM'ens *Public IP address* → *Configuration* → sæt **DNS name label** til fx `fitlife-digital` (giver `http://fitlife-digital.northeurope.cloudapp.azure.com`).
+
+### 2. Kør 1-kommando deploy via SSH på Azure-VM'en
+
+```bash
+ssh azureuser@<DIN-AZURE-IP>
+
+git clone -b develop https://github.com/FitlifeDigital/Infrastructure.git
+cd Infrastructure
+bash deploy-azure.sh
+```
+
+Scriptet installerer automatisk Docker, kloner alle nabo-repos på `develop`, genererer stærke tilfældige hemmeligheder til `JWT_KEY` og `POSTGRES_PASSWORD` i `.env`, og starter alle 10 containere.
+
+### 3. Opdatering på Azure når gruppen merger ny kode til `develop`
+
+```bash
+cd ~/Infrastructure && bash deploy-azure.sh
+```
