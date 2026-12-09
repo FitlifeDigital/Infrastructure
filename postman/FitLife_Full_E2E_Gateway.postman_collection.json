@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "FitLife Digital - Samlet End-to-End Flow (via API-Gateway)",
-    "description": "Kører hele PoC-hovedflowet gennem YARP API-Gatewayen (http://localhost:8000) på tværs af IdentityService, MemberService (+ PostgreSQL), ActivityService og FollowUpService.",
+    "description": "Kører hele PoC-hovedflowet gennem YARP API-Gatewayen (http://localhost:8000) på tværs af IdentityService, MemberService (+ PostgreSQL), ActivityService, RabbitMQ, FollowUpService og TrainingPlanService (+ PostgreSQL).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -195,29 +195,38 @@
       }
     },
     {
-      "name": "E2E-08 - FollowUpService: Opfølgningssag oprettes på 'Trænger til et skub'",
+      "name": "E2E-08 - FollowUpService (via RabbitMQ): Asynkront event har oprettet sag hos Sara",
       "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "setTimeout(() => {}, 400);"
+            ]
+          }
+        },
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('Opfølgningssag oprettet (201 Created)', () => pm.response.to.have.status(201));",
-              "const c = pm.response.json();",
-              "pm.expect(c.status).to.eql('Pending');",
-              "pm.collectionVariables.set('caseId', c.id);"
+              "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+              "const cases = pm.response.json();",
+              "const theisCases = cases.filter(c => c.memberId === pm.collectionVariables.get('theisId') && c.status === 'Pending');",
+              "pm.test('RabbitMQ-consumer oprettede automatisk Pending-sag på Theis efter GDPR-tjek i MemberService', () => {",
+              "  pm.expect(theisCases.length).to.be.at.least(1);",
+              "});",
+              "if (theisCases.length > 0) {",
+              "  pm.collectionVariables.set('caseId', theisCases[theisCases.length - 1].id);",
+              "}"
             ]
           }
         }
       ],
       "request": {
-        "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": {
-          "mode": "raw",
-          "raw": "{ \"memberId\": \"{{theisId}}\", \"trainerId\": \"{{trainerId}}\", \"inactiveDays\": 15 }"
-        },
-        "url": "{{gatewayUrl}}/api/followups/inactive"
+        "method": "GET",
+        "url": "{{gatewayUrl}}/api/followups/trainer/{{trainerId}}"
       }
     },
     {
@@ -285,7 +294,10 @@
       ],
       "request": {
         "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{trainerToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
         "body": {
           "mode": "raw",
           "raw": "{ \"memberId\": \"{{theisId}}\", \"name\": \"Genstartsuge (3 lette pas)\", \"exercises\": [{ \"name\": \"Let fuld krop\", \"sets\": 3, \"reps\": 10 }] }"
@@ -309,6 +321,7 @@
       ],
       "request": {
         "method": "POST",
+        "header": [{ "key": "Authorization", "value": "Bearer {{theisToken}}" }],
         "url": "{{gatewayUrl}}/api/trainingplans/{{planId}}/pause"
       }
     }
