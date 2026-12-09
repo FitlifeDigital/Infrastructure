@@ -1,0 +1,200 @@
+services:
+  # --- Infrastruktur: Databaser & Message Broker (kun bundet til 127.0.0.1 på host) ---
+  member-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
+      POSTGRES_DB: ${POSTGRES_DB:-members}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - member-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-members}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - fitlife-net
+
+  trainingplan-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
+      POSTGRES_DB: trainingplans
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - trainingplan-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d trainingplans"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - fitlife-net
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - fitlife-net
+
+  # --- Microservices (interne på fitlife-net; direkte porte kun åbne på 127.0.0.1) ---
+  identity-service:
+    build:
+      context: ../IdentityService
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5058:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
+      Jwt__ExpiresMinutes: "60"
+    networks:
+      - fitlife-net
+
+  member-service:
+    build:
+      context: ../MemberService
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5057:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__MemberDb: "Host=member-db;Port=5432;Database=${POSTGRES_DB:-members};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-dev}"
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
+    depends_on:
+      member-db:
+        condition: service_healthy
+    networks:
+      - fitlife-net
+
+  activity-service:
+    build:
+      context: ../ActivityService
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5222:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      RabbitMq__Host: "rabbitmq"
+      RabbitMq__Port: "5672"
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - fitlife-net
+
+  followup-service:
+    build:
+      context: ../FollowUpService
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5039:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      RabbitMq__Enabled: "true"
+      RabbitMq__HostName: "rabbitmq"
+      RabbitMq__QueueName: "medlem-blev-inaktiv"
+      MemberService__BaseUrl: "http://member-service:8080"
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      member-service:
+        condition: service_healthy
+    networks:
+      - fitlife-net
+
+  trainingplan-service:
+    build:
+      context: ../TrainingPlanService
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5065:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__TrainingPlanDb: "Host=trainingplan-db;Port=5432;Database=trainingplans;Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-dev}"
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
+    depends_on:
+      trainingplan-db:
+        condition: service_healthy
+    networks:
+      - fitlife-net
+
+  # --- Offentlige indgangspunkter (API-Gateway & Blazor Frontend) ---
+  api-gateway:
+    build:
+      context: ./ApiGateway
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_PORT:-8000}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+    depends_on:
+      - identity-service
+      - member-service
+      - activity-service
+      - followup-service
+      - trainingplan-service
+    networks:
+      - fitlife-net
+
+  frontend:
+    build:
+      context: ../FItlifeDigital
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-5100}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Services__Identity: "http://api-gateway:8080"
+      Services__Member: "http://api-gateway:8080"
+      Services__FollowUp: "http://api-gateway:8080"
+      Services__TrainingPlan: "http://api-gateway:8080"
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
+    depends_on:
+      - api-gateway
+    networks:
+      - fitlife-net
+
+networks:
+  fitlife-net:
+    driver: bridge
+
+volumes:
+  member-db-data:
+  trainingplan-db-data:
