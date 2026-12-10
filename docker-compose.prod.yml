@@ -1,0 +1,45 @@
+# ============================================================================
+# Produktions-overlay (Modul 8): Uafhængig deployment fra Container Registry
+# Ingen C#-kildekode eller dotnet SDK build på produktionsserveren i Azure!
+# Kør med: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# ============================================================================
+services:
+  identity-service:
+    build: !reset null
+    image: ${REGISTRY:-ghcr.io/fitlifedigital}/identity-service:${IDENTITY_TAG:-1.1.0}
+    pull_policy: always
+
+  member-service:
+    build: !reset null
+    image: ${REGISTRY:-ghcr.io/fitlifedigital}/member-service:${MEMBER_TAG:-1.1.0}
+    pull_policy: always
+
+  activity-service:
+    build: !reset null
+    image: ${REGISTRY:-ghcr.io/fitlifedigital}/activity-service:${ACTIVITY_TAG:-1.1.0}
+    pull_policy: always
+
+  followup-service:
+    build: !reset null
+    image: ${REGISTRY:-ghcr.io/fitlifedigital}/followup-service:${FOLLOWUP_TAG:-1.1.0}
+    pull_policy: always
+
+  trainingplan-service:
+    build: !reset null
+    image: ${REGISTRY:-ghcr.io/fitlifedigital}/trainingplan-service:${TRAININGPLAN_TAG:-1.1.0}
+    pull_policy: always
+
+  api-gateway:
+    build: !reset null
+    image: ${REGISTRY:-ghcr.io/fitlifedigital}/api-gateway:${GATEWAY_TAG:-1.1.0}
+    pull_policy: always
+
+  frontend:
+    build: !reset null
+    image: ${REGISTRY:-ghcr.io/fitlifedigital}/frontend:${FRONTEND_TAG:-1.1.0}
+    pull_policy: always
+
+  nginx:
+    build: !reset null
+    image: ${REGISTRY:-ghcr.io/fitlifedigital}/nginx-proxy:${NGINX_TAG:-1.1.0}
+    pull_policy: always

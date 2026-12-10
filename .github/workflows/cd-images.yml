@@ -1,0 +1,70 @@
+name: Build & Publish Container Images (GHCR & SemVer)
+
+on:
+  push:
+    branches: [ "develop", "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-infrastructure-images:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Infrastructure
+        uses: actions/checkout@v4
+        with:
+          path: Infrastructure
+
+      - name: Checkout sibling microservice repositories
+        run: |
+          BRANCH="${GITHUB_REF_NAME}"
+          for REPO in IdentityService MemberService ActivityService FollowUpService TrainingPlanService FItlifeDigital; do
+            git clone --depth 1 -b "$BRANCH" "https://github.com/FitlifeDigital/${REPO}.git" "$REPO" \
+              || git clone --depth 1 -b develop "https://github.com/FitlifeDigital/${REPO}.git" "$REPO"
+          done
+
+      - name: Extract Semantic Version from ApiGateway.csproj
+        id: semver
+        run: |
+          VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Infrastructure/ApiGateway/ApiGateway.csproj | tr -d '[:space:]')
+          echo "version=${VERSION:-1.1.0}" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build, Tag & Push Semantically Versioned Images
+        env:
+          REG: ghcr.io/fitlifedigital
+          VER: ${{ steps.semver.outputs.version }}
+          SHA: ${{ steps.semver.outputs.sha }}
+        run: |
+          build_and_push() {
+            local NAME="$1"
+            local CONTEXT="$2"
+            local DOCKERFILE="$3"
+            docker build -f "$DOCKERFILE" \
+              -t "${REG}/${NAME}:${VER}" \
+              -t "${REG}/${NAME}:latest" \
+              -t "${REG}/${NAME}:sha-${SHA}" \
+              "$CONTEXT"
+            docker push "${REG}/${NAME}:${VER}"
+            docker push "${REG}/${NAME}:latest"
+            docker push "${REG}/${NAME}:sha-${SHA}"
+          }
+
+          build_and_push "api-gateway"          "Infrastructure/ApiGateway" "Infrastructure/ApiGateway/Dockerfile"
+          build_and_push "nginx-proxy"          "Infrastructure/nginx"      "Infrastructure/nginx/Dockerfile"
+          build_and_push "identity-service"     "IdentityService"           "IdentityService/Dockerfile"
+          build_and_push "member-service"       "MemberService"             "MemberService/Dockerfile"
+          build_and_push "activity-service"     "ActivityService"           "ActivityService/Dockerfile"
+          build_and_push "followup-service"     "FollowUpService"           "FollowUpService/Dockerfile"
+          build_and_push "trainingplan-service" "TrainingPlanService"       "TrainingPlanService/Dockerfile"
+          build_and_push "frontend"             "FItlifeDigital"            "FItlifeDigital/Dockerfile"

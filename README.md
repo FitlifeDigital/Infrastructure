@@ -1,122 +1,157 @@
-# FitLife Digital — Fælles Infrastruktur, Docker Compose & API-Gateway
+# FitLife Digital — Cloud Infrastruktur, Sikkerhed, Resiliens & Observability
 
-Samlet orkestrering af hele **FitLife Digital PoC** med **Docker Compose**, **YARP API-Gateway** (C# / .NET 9), **RabbitMQ**, **PostgreSQL 17** og **platform-monitorering**.
+Samlet cloud- og containerarkitektur for **FitLife Digital PoC** bygget efter principperne for **løs kobling**, **forsvar i dybden (Defense in Depth)**, **resiliens & horisontal skalering**, **centraliseret observability** og **Infrastructure as Code (Azure Bicep & Docker Compose)**.
 
-## Hurtig opstart for hele gruppen
+---
 
-Sørg for at alle repos ligger som nabomapper i samme overmappe (scriptet kloner automatisk dem, du mangler):
+## Arkitektur- og kvalitetsprincipper i stakken
 
+| Område | Konkret implementering i FitLife Digital |
+| :--- | :--- |
+| **Løs kobling & DDD** | 5 selvstændige microservices med **Database-per-Service** (2 separate PostgreSQL 17-databaser), Anti-Corruption Layer mod 2012-medlemssystemet og asynkron hændelsesdrevet kommunikation via **RabbitMQ** (`MedlemBlevInaktiv`). |
+| **Sikkerhed (Defense in Depth)** | **Nginx TLS 1.2/1.3 HTTPS** reverse proxy med HSTS & security headers → **YARP API-Gateway** med central JWT-forvalidering (`jwt-required`) → domænespecifikke JWT-roller (`trainer`, `member`, `service`) i microservices → **HashiCorp Vault** (`secret/fitlife`) til hemmeligheder → **5 segmenterede Docker-netværk** (herunder `internal: true` på begge database-netværk) og non-root containere (`UID 1654`). |
+| **Resiliens & Skalering** | **`member-service` kører i 2 aktive replikaer** (`expose: 8080`, ingen direkte host-portbinding) med DNS load-balancing og PostgreSQL advisory-lock (`pg_advisory_lock`) for idempotent opstart ($A = 1 - (1 - A_1)^2$). **Nginx passiv circuit breaker** (`max_fails=2 fail_timeout=10s`), **YARP rate limiting & timeouts**, **Polly v8** (Timeout + Exponential Retry + Circuit Breaker) mod 2012-systemet, EF Core `EnableRetryOnFailure()` og Docker `healthcheck` på samtlige containere. |
+| **Observability (Logs & Metrics)** | **Loki + Promtail + Grafana** opsamler automatisk strukturerede JSON-logs fra alle containere. **`X-Correlation-ID`** genereres i `ApiGateway`, propageres gennem alle HTTP-kald og kan søges direkte frem i det forudkonfigurerede Grafana-dashboard. `GET /status` giver samlet realtids-overvågning af alle 10 komponenter. |
+| **CI/CD & IaC** | **Azure Bicep** (`azure/main.bicep`) provisionerer VNet, Least-Privilege NSG, Static IP med DNS-navn og Ubuntu 24.04 VM. **GitHub Actions** (`cd-images.yml`) bygger semantisk versionerede images (`1.1.0`) til GitHub Container Registry (`ghcr.io/fitlifedigital/*`), så produktions-VM'en trækker færdige images via `docker-compose.prod.yml` uden kildekode på serveren. |
+
+---
+
+## Deployment- & Netværksdiagram (til Afsnit 4 i rapporten)
+
+```mermaid
+flowchart TB
+    Client["Klient / Browser / Postman"]
+
+    subgraph AzureVM["Azure Ubuntu 24.04 VM (provisioneret med Azure Bicep IaC)"]
+        subgraph EdgeNet["edge-net (Offentligt indgangslag)"]
+            NGINX["nginx<br/>TLS 1.2/1.3 HTTPS (:443) + Passiv Circuit Breaker"]
+            FE["frontend<br/>Blazor Web App"]
+            GW["api-gateway<br/>YARP + Central JWT + Rate Limit + X-Correlation-ID (:8000)"]
+        end
+
+        subgraph MicroNet["microservices-net (Kun expose :8080 — lukket mod internettet)"]
+            ID["identity-service<br/>JWT IDP"]
+            MS1["member-service #1<br/>Replika 1 (Polly + ACL)"]
+            MS2["member-service #2<br/>Replika 2 (Polly + ACL)"]
+            AS["activity-service<br/>Aktivitet &amp; 14-dages regel"]
+            FS["followup-service<br/>Opfølgning &amp; Skub"]
+            TP["trainingplan-service<br/>Træningsplan &amp; Pause"]
+            MQ[["rabbitmq<br/>Message Broker (:5672)"]]
+            VAULT["vault<br/>HashiCorp Vault Secrets (:8200 localhost)"]
+        end
+
+        subgraph MemberDataNet["member-data-net (internal: true)"]
+            MDB[("member-db<br/>PostgreSQL 17")]
+        end
+
+        subgraph PlanDataNet["trainingplan-data-net (internal: true)"]
+            TPDB[("trainingplan-db<br/>PostgreSQL 17")]
+        end
+
+        subgraph ObsNet["observability-net (Centraliseret Logging)"]
+            PROM["promtail<br/>Docker Log Collector"]
+            LOKI[("loki<br/>Log Aggregation (:3100 localhost)")]
+            GRAF["grafana<br/>Observability Dashboard (:3000 localhost)"]
+        end
+    end
+
+    Client -->|"HTTPS :443"| NGINX
+    Client -->|"REST :8000"| GW
+    NGINX -->|"UI + WebSocket"| FE
+    NGINX -->|"/api, /auth, /status"| GW
+    FE -->|"REST + JWT"| GW
+
+    GW -.->|"Henter JWT signing secret"| VAULT
+    GW -->|"/auth/*"| ID
+    GW -->|"Load Balanced"| MS1
+    GW -->|"Load Balanced"| MS2
+    GW -->|"/activities/*"| AS
+    GW -->|"/api/followups/*"| FS
+    GW -->|"/api/trainingplans/*"| TP
+
+    MS1 --> MDB
+    MS2 --> MDB
+    TP --> TPDB
+
+    AS -.->|"AMQP: MedlemBlevInaktiv"| MQ
+    MQ -.->|"Subscribe"| FS
+    FS -->|"Service-JWT"| MS1
+
+    PROM -->|"Pusher container-logs"| LOKI
+    GRAF -->|"LogQL &amp; X-Correlation-ID"| LOKI
+```
+
+---
+
+## Hurtig lokal opstart
+
+**macOS / Linux:**
 ```bash
 chmod +x clone-repos.sh
 ./clone-repos.sh
 docker compose up --build -d
 ```
 
-## Komponenter og porte
-
-| Container | Teknologi | Host-URL | Intern Docker-adresse | Formål |
-| :--- | :--- | :--- | :--- | :--- |
-| **`frontend`** | Blazor Web App (.NET 9) | `http://localhost:5100` | `http://frontend:8080` | Medlemsapp (mobil), Trænerportal (web) & Split-Screen demo |
-| **`api-gateway`** | YARP Reverse Proxy (.NET 9) | `http://localhost:8000` | `http://api-gateway:8080` | Samlet indgangspunkt, rate-limiting & `/status`-monitorering |
-| **`identity-service`** | ASP.NET Core (.NET 9) | `http://localhost:5058` | `http://identity-service:8080` | Login (`POST /auth/login`) og udstedelse af HS256 JWT |
-| **`member-service`** | ASP.NET Core + EF Core | `http://localhost:5057` | `http://member-service:8080` | Medlem, trænerrelation, GDPR-samtykke & 2012-adapter |
-| **`member-db`** | PostgreSQL 17 | `localhost:5433` | `member-db:5432` | Dedikeret database for `MemberService` (database-per-service) |
-| **`trainingplan-service`** | ASP.NET Core + EF Core | `http://localhost:5065` | `http://trainingplan-service:8080` | Træningsplaner, pause- og genstartsflow |
-| **`trainingplan-db`** | PostgreSQL 17 | `localhost:5434` | `trainingplan-db:5432` | Dedikeret database for `TrainingPlanService` (database-per-service) |
-| **`activity-service`** | ASP.NET Core (.NET 9) | `http://localhost:5222` | `http://activity-service:8080` | Aktivitetsregistrering og 14-dages inaktivitetspolitik |
-| **`followup-service`** | ASP.NET Core (.NET 9) | `http://localhost:5039` | `http://followup-service:8080` | Opfølgningssager (*"Trænger til et skub"*) og personlige skub |
-| **`rabbitmq`** | RabbitMQ 3 Management | `http://localhost:15672` | `rabbitmq:5672` | Asynkron message broker (`guest` / `guest` i web-UI) |
-
-## Overvågning (Observability) og Resiliens
-
-- **Samlet platform-status (JSON):** `GET http://localhost:8000/status` – tjekker helbred og svartid i millisekunder på alle kørende services, PostgreSQL og RabbitMQ.
-- **Container healthchecks:** `member-db`, `rabbitmq`, `member-service`, `api-gateway` og `frontend` overvåges løbende af Docker (`docker compose ps`).
-- **Rate Limiting & Auto-restart:** `api-gateway` beskytter bagvedliggende services med fixed-window rate limiting (`429 Too Many Requests`), og alle containere kører med `restart: unless-stopped`.
-
-## Deployment-diagram (til Afsnit 4 i rapporten)
-
-```mermaid
-flowchart TB
-    Browser["Brugerens Browser<br/>(Medlem / Træner)"]
-
-    subgraph Docker["Docker Host · Bridge Network (fitlife-net)"]
-        FE["frontend<br/>Blazor Web App (:5100 -> :8080)"]
-        GW["api-gateway<br/>YARP + Rate Limiter + /status (:8000 -> :8080)"]
-
-        ID["identity-service<br/>JWT Udstedelse (:5058 -> :8080)"]
-        MS["member-service<br/>Medlemskab &amp; 2012-Adapter (:5057 -> :8080)"]
-        TP["trainingplan-service<br/>Træningsplan &amp; Pause (:5065 -> :8080)"]
-        AS["activity-service<br/>Aktivitet &amp; 14-dages regel (:5222 -> :8080)"]
-        FS["followup-service<br/>Opfølgning &amp; Skub (:5039 -> :8080)"]
-
-        MDB[("member-db<br/>PostgreSQL 17 (:5433 -> :5432)")]
-        TPDB[("trainingplan-db<br/>PostgreSQL 17 (:5434 -> :5432)")]
-        MQ[["rabbitmq<br/>Message Broker (:5672 / UI :15672)"]]
-    end
-
-    Browser -->|"HTTP :5100"| FE
-    Browser -->|"REST / Postman :8000"| GW
-    FE -->|"Alle API-kald via Gateway"| GW
-
-    GW -->|"/auth/*"| ID
-    GW -->|"/api/members/* &amp; /api/trainers/*"| MS
-    GW -->|"/api/trainingplans/*"| TP
-    GW -->|"/activities/* &amp; /members/*/status"| AS
-    GW -->|"/api/followups/*"| FS
-
-    MS -->|"EF Core / TCP"| MDB
-    TP -->|"EF Core / TCP"| TPDB
-    AS -.->|"Event: MedlemBlevInaktiv (AMQP)"| MQ
-    MQ -.->|"Subscribe (AMQP)"| FS
-    FS -->|"GET /api/members/{id}"| MS
+**Windows (PowerShell):**
+```powershell
+powershell -ExecutionPolicy Bypass -File .\clone-repos.ps1
+docker compose up --build -d
 ```
 
-## Ruter gennem API-Gatewayen (`http://localhost:8000`)
+### Lokale adgangspunkter
+| Tjeneste | Lokal URL | Beskrivelse |
+| :--- | :--- | :--- |
+| **Nginx HTTPS (Frontend + API)** | `https://localhost:8443` | Samlet TLS 1.3 HTTPS-indgang for både Blazor UI og API |
+| **Blazor Frontend** | `http://localhost:5100` | Medlemsapp, Trænerportal & Split-Screen demo |
+| **YARP API-Gateway & Status** | `http://localhost:8000/status` | Viser `Healthy`-status, `vaultSecretsActive` og svartider på alle 10 komponenter |
+| **Grafana Dashboard (Loki)** | `http://localhost:3000` | Login `admin` / `admin` → *FitLife Digital — Centraliseret Logging & Korrelations-ID* |
+| **HashiCorp Vault UI** | `http://localhost:8200` | Token: `fitlife-vault-root-token` (`secret/fitlife`) |
+| **RabbitMQ Management** | `http://localhost:15672` | Login `guest` / `guest` → køen `medlem-blev-inaktiv` |
 
-- `GET  http://localhost:8000/health` → Gateway health check
-- `GET  http://localhost:8000/status` → Samlet overvågning af hele platformen
-- `POST http://localhost:8000/auth/login` → `identity-service`
-- `GET  http://localhost:8000/api/members/{id}` → `member-service`
-- `PUT  http://localhost:8000/api/members/{id}/consent` → `member-service`
-- `GET  http://localhost:8000/api/trainers/{trainerId}/members` → `member-service`
-- `POST http://localhost:8000/activities` → `activity-service`
-- `GET  http://localhost:8000/members/{id}/status` → `activity-service`
-- `POST http://localhost:8000/api/followups/inactive` → `followup-service`
-- `GET  http://localhost:8000/api/followups/trainer/{trainerId}` → `followup-service`
-- `POST http://localhost:8000/api/trainingplans` → `trainingplan-service`
-- `POST http://localhost:8000/api/trainingplans/{id}/pause` → `trainingplan-service`
-- `POST http://localhost:8000/api/trainingplans/{id}/resume` → `trainingplan-service`
+### Skalering af `member-service` til endnu flere instanser
+Fordi interne microservices bruger `expose: ["8080"]` frem for direkte host-portbinding, kan `member-service` skaleres frit op/ned uden nedetid:
+```bash
+docker compose up -d --scale member-service=3
+```
+Respons-headeren `X-Served-By` viser live, hvilken container-instans der betjente kaldet.
 
 ---
 
-## Deploy til Azure (Azure for Students)
+## Deploy til Azure (med Azure Bicep IaC + Container Registry + HTTPS)
 
-Hele platformen (alle 10 containere) kan køres på én **Azure Linux Virtual Machine** med følgende anbefalede opsætning:
+### Trin 1: Provisionér Azure-infrastruktur med Bicep
 
-### 1. Opret VM i Azure Portal
-- **Image:** `Ubuntu Server 24.04 LTS (x64)`
-- **Size:** `Standard_B2s` eller `Standard_B2ats_v2` (2 vCPU, 4 GB RAM – dækkes af Azure for Students)
-- **Inbound Port Rules (Network Security Group):**
-  - `22 (SSH)`
-  - `80 (HTTP)` – til Blazor-frontenden (`FRONTEND_PORT=80`)
-  - `8000 (TCP)` – til YARP API-Gatewayen og `/status`
-  - *(Alle databaser, RabbitMQ og interne microservices er bundet til `127.0.0.1` i `docker-compose.yml` og er dermed aldrig eksponeret direkte mod internettet).*
-- **DNS-navn (valgfrit, giver et pænt link til rapportens forside):** Gå ind på VM'ens *Public IP address* → *Configuration* → sæt **DNS name label** til fx `fitlife-digital` (giver `http://fitlife-digital.northeurope.cloudapp.azure.com`).
+**Fra Windows (PowerShell):**
+```powershell
+winget install -e --id Microsoft.AzureCLI
+az login
+cd azure
+powershell -ExecutionPolicy Bypass -File .\deploy-bicep.ps1
+```
 
-### 2. Kør 1-kommando deploy via SSH på Azure-VM'en
-
+**Fra macOS / Linux:**
 ```bash
-ssh azureuser@<DIN-AZURE-IP>
+cd azure
+chmod +x deploy-bicep.sh
+./deploy-bicep.sh
+```
+Scriptet validerer og deployer [main.bicep](azure/main.bicep), som automatisk opretter Resource Group, VNet, Network Security Group (kun port `22`, `80`, `443` og `8000`), Statisk IP med DNS-navn (`<label>.swedencentral.cloudapp.azure.com`) og Ubuntu 24.04 LTS VM med Docker forudinstalleret via `cloud-init`.
 
-git clone -b develop https://github.com/FitlifeDigital/Infrastructure.git
+### Trin 2: Start FitLife Digital + Let's Encrypt HTTPS på Azure-VM'en
+Log ind via `sshCommand`-outputtet fra Bicep og kør:
+```bash
+git clone https://github.com/FitlifeDigital/Infrastructure.git
 cd Infrastructure
-bash deploy-azure.sh
+bash deploy-azure.sh --domain <DIT-FQDN>.swedencentral.cloudapp.azure.com --email <DIN-EMAIL>
 ```
+Scriptet:
+1. Genererer kryptografisk stærke produktionshemmeligheder i `.env` (`chmod 600`) og indlæser dem i **HashiCorp Vault**.
+2. Trækker de semantisk versionerede container-images fra GitHub Container Registry (`docker-compose.prod.yml`) uden kildekode på serveren *(med automatisk fallback hvis pakkerne på GitHub endnu står som private)*.
+3. Udsteder et betroet **Let's Encrypt TLS-certifikat** til jeres Azure-domæne og aktiverer HTTPS på port `443`.
 
-Scriptet installerer automatisk Docker, kloner alle nabo-repos på `develop`, genererer stærke tilfældige hemmeligheder til `JWT_KEY` og `POSTGRES_PASSWORD` i `.env`, og starter alle 10 containere.
-
-### 3. Opdatering på Azure når gruppen merger ny kode til `develop`
-
+### Trin 3: Tilgå Grafana, Vault & RabbitMQ sikkert på Azure via SSH-tunnel
+Da interne driftsværktøjer følger *princippet om mindste privilegium* og kun lytter på `127.0.0.1` på VM'en, tilgås de sikkert gennem en krypteret SSH-tunnel fra din Mac:
 ```bash
-cd ~/Infrastructure && bash deploy-azure.sh
+ssh -L 3000:127.0.0.1:3000 -L 8200:127.0.0.1:8200 -L 15672:127.0.0.1:15672 azureuser@<DIT-FQDN>
 ```
+Åbn derefter `http://localhost:3000` (Grafana), `http://localhost:8200` (Vault) og `http://localhost:15672` (RabbitMQ) lokalt.
