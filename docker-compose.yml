@@ -1,5 +1,7 @@
 services:
-  # --- Infrastruktur: Databaser & Message Broker (kun bundet til 127.0.0.1 på host) ---
+  # ============================================================================
+  # 1. ISOLERET DATALAG (Database-per-Service på separate internal: true netværk)
+  # ============================================================================
   member-db:
     image: postgres:17
     restart: unless-stopped
@@ -7,8 +9,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
       POSTGRES_DB: ${POSTGRES_DB:-members}
-    ports:
-      - "127.0.0.1:5433:5432"
+    expose:
+      - "5432"
     volumes:
       - member-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -17,7 +19,7 @@ services:
       timeout: 3s
       retries: 5
     networks:
-      - fitlife-net
+      - member-data-net
 
   trainingplan-db:
     image: postgres:17
@@ -26,8 +28,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
       POSTGRES_DB: trainingplans
-    ports:
-      - "127.0.0.1:5434:5432"
+    expose:
+      - "5432"
     volumes:
       - trainingplan-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -36,8 +38,11 @@ services:
       timeout: 3s
       retries: 5
     networks:
-      - fitlife-net
+      - trainingplan-data-net
 
+  # ============================================================================
+  # 2. ASYNKRON MESSAGE BROKER & SECRETS MANAGEMENT (RabbitMQ & HashiCorp Vault)
+  # ============================================================================
   rabbitmq:
     image: rabbitmq:3-management-alpine
     restart: unless-stopped
@@ -50,32 +55,142 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - fitlife-net
+      - microservices-net
 
-  # --- Microservices (interne på fitlife-net; direkte porte kun åbne på 127.0.0.1) ---
+  vault:
+    image: hashicorp/vault:1.17
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8200:8200"
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: "${VAULT_TOKEN:-fitlife-vault-root-token}"
+      VAULT_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
+      VAULT_ADDR: "http://127.0.0.1:8200"
+    cap_add:
+      - IPC_LOCK
+    healthcheck:
+      test: ["CMD", "vault", "status", "-address=http://127.0.0.1:8200"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - microservices-net
+
+  vault-init:
+    image: hashicorp/vault:1.17
+    restart: "no"
+    depends_on:
+      vault:
+        condition: service_healthy
+    environment:
+      VAULT_ADDR: "http://vault:8200"
+      VAULT_TOKEN: "${VAULT_TOKEN:-fitlife-vault-root-token}"
+      SEED_JWT_KEY: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      SEED_JWT_ISSUER: "${JWT_ISSUER:-FitlifeIdentity}"
+      SEED_JWT_AUDIENCE: "${JWT_AUDIENCE:-FitlifeDigital}"
+      SEED_DB_PASSWORD: "${POSTGRES_PASSWORD:-dev}"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        vault kv put secret/fitlife \
+          jwt_key="$$SEED_JWT_KEY" \
+          jwt_issuer="$$SEED_JWT_ISSUER" \
+          jwt_audience="$$SEED_JWT_AUDIENCE" \
+          postgres_password="$$SEED_DB_PASSWORD"
+        echo "✓ FitLife secrets er indlæst i HashiCorp Vault (secret/fitlife)"
+    networks:
+      - microservices-net
+
+  # ============================================================================
+  # 3. OBSERVABILITY & CENTRALISERET LOGGING (Loki + Promtail + Grafana, Modul 9)
+  # ============================================================================
+  loki:
+    image: grafana/loki:2.9.10
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki-data:/loki
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/ready | grep -q ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - observability-net
+
+  promtail:
+    image: grafana/promtail:2.9.10
+    restart: unless-stopped
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./observability/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      loki:
+        condition: service_healthy
+    networks:
+      - observability-net
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-admin}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - observability-net
+
+  # ============================================================================
+  # 4. MICROSERVICES (kun expose på internt netværk, non-root & skalerede replikaer)
+  # ============================================================================
   identity-service:
     build:
       context: ../IdentityService
       dockerfile: Dockerfile
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:5058:8080"
+    expose:
+      - "8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
       Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
       Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
       Jwt__ExpiresMinutes: "60"
+    healthcheck:
+      test: ["CMD-SHELL", "/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
     networks:
-      - fitlife-net
+      - microservices-net
 
   member-service:
     build:
       context: ../MemberService
       dockerfile: Dockerfile
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:5057:8080"
+    deploy:
+      replicas: 2
+    expose:
+      - "8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__MemberDb: "Host=member-db;Port=5432;Database=${POSTGRES_DB:-members};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-dev}"
@@ -86,15 +201,17 @@ services:
       member-db:
         condition: service_healthy
     networks:
-      - fitlife-net
+      - microservices-net
+      - member-data-net
 
   activity-service:
     build:
       context: ../ActivityService
       dockerfile: Dockerfile
+    user: "1654:1654"
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:5222:8080"
+    expose:
+      - "8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       RabbitMq__Host: "rabbitmq"
@@ -105,16 +222,22 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
     networks:
-      - fitlife-net
+      - microservices-net
 
   followup-service:
     build:
       context: ../FollowUpService
       dockerfile: Dockerfile
+    user: "1654:1654"
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:5039:8080"
+    expose:
+      - "8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       RabbitMq__Enabled: "true"
@@ -129,16 +252,21 @@ services:
         condition: service_healthy
       member-service:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "/bin/bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
     networks:
-      - fitlife-net
+      - microservices-net
 
   trainingplan-service:
     build:
       context: ../TrainingPlanService
       dockerfile: Dockerfile
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:5065:8080"
+    expose:
+      - "8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__TrainingPlanDb: "Host=trainingplan-db;Port=5432;Database=trainingplans;Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-dev}"
@@ -149,9 +277,12 @@ services:
       trainingplan-db:
         condition: service_healthy
     networks:
-      - fitlife-net
+      - microservices-net
+      - trainingplan-data-net
 
-  # --- Offentlige indgangspunkter (API-Gateway & Blazor Frontend) ---
+  # ============================================================================
+  # 5. EDGE & INDGANGSPUNKTER (YARP API-Gateway, Blazor Frontend & Nginx TLS)
+  # ============================================================================
   api-gateway:
     build:
       context: ./ApiGateway
@@ -161,14 +292,30 @@ services:
       - "${GATEWAY_PORT:-8000}:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
+      Vault__Enabled: "true"
+      Vault__Address: "http://vault:8200"
+      Vault__Token: "${VAULT_TOKEN:-fitlife-vault-root-token}"
+      Vault__SecretPath: "v1/secret/data/fitlife"
+      Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
+      Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
+      Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
     depends_on:
-      - identity-service
-      - member-service
-      - activity-service
-      - followup-service
-      - trainingplan-service
+      vault-init:
+        condition: service_completed_successfully
+      identity-service:
+        condition: service_healthy
+      member-service:
+        condition: service_healthy
+      activity-service:
+        condition: service_healthy
+      followup-service:
+        condition: service_healthy
+      trainingplan-service:
+        condition: service_healthy
     networks:
-      - fitlife-net
+      - edge-net
+      - microservices-net
+      - observability-net
 
   frontend:
     build:
@@ -187,14 +334,49 @@ services:
       Jwt__Issuer: "${JWT_ISSUER:-FitlifeIdentity}"
       Jwt__Audience: "${JWT_AUDIENCE:-FitlifeDigital}"
     depends_on:
-      - api-gateway
+      api-gateway:
+        condition: service_healthy
     networks:
-      - fitlife-net
+      - edge-net
+
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PROXY_PORT:-8088}:80"
+      - "${HTTPS_PORT:-8443}:443"
+    environment:
+      TLS_DOMAIN: "${TLS_DOMAIN:-fitlife-digital.local}"
+    volumes:
+      - ./certs:/etc/nginx/certs
+      - certbot-webroot:/var/www/certbot
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    networks:
+      - edge-net
 
 networks:
-  fitlife-net:
+  edge-net:
+    driver: bridge
+  microservices-net:
+    driver: bridge
+  member-data-net:
+    driver: bridge
+    internal: true
+  trainingplan-data-net:
+    driver: bridge
+    internal: true
+  observability-net:
     driver: bridge
 
 volumes:
   member-db-data:
   trainingplan-db-data:
+  loki-data:
+  grafana-data:
+  certbot-webroot:

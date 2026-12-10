@@ -1,0 +1,74 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": { "type": "loki", "uid": "fitlife-loki" },
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "fitlife-loki" },
+          "expr": "sum by (compose_service) (count_over_time({compose_service=~\".+\"} [$__interval]))",
+          "refId": "A"
+        }
+      ],
+      "title": "Log-aktivitet pr. Microservice & Infrastruktur-komponent",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "loki", "uid": "fitlife-loki" },
+      "gridPos": { "h": 15, "w": 24, "x": 0, "y": 7 },
+      "id": 2,
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "prettifyLogMessage": true,
+        "showCommonLabels": false,
+        "showLabels": true,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      },
+      "targets": [
+        {
+          "datasource": { "type": "loki", "uid": "fitlife-loki" },
+          "expr": "{compose_service=~\".+\"} |= \"$correlationId\"",
+          "refId": "A"
+        }
+      ],
+      "title": "Strukturerede Microservice-logs (filtrér på X-Correlation-ID øverst)",
+      "type": "logs"
+    }
+  ],
+  "refresh": "5s",
+  "schemaVersion": 39,
+  "tags": ["fitlife", "microservices", "loki", "observability"],
+  "templating": {
+    "list": [
+      {
+        "current": { "selected": false, "text": "", "value": "" },
+        "description": "Indsæt X-Correlation-ID fra API-Gatewayen for at spore ét request på tværs af microservices",
+        "label": "X-Correlation-ID",
+        "name": "correlationId",
+        "options": [ { "selected": true, "text": "", "value": "" } ],
+        "query": "",
+        "type": "textbox"
+      }
+    ]
+  },
+  "time": { "from": "now-30m", "to": "now" },
+  "timezone": "browser",
+  "title": "FitLife Digital — Centraliseret Logging & Korrelations-ID",
+  "uid": "fitlife-observability",
+  "version": 1
+}

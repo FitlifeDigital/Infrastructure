@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "FitLife Digital - Samlet End-to-End Flow (via API-Gateway)",
-    "description": "Kører hele PoC-hovedflowet gennem YARP API-Gatewayen (http://localhost:8000) på tværs af IdentityService, MemberService (+ PostgreSQL), ActivityService, RabbitMQ, FollowUpService og TrainingPlanService (+ PostgreSQL).",
+    "name": "FitLife Digital - Samlet Cloud End-to-End Flow (Gateway, Vault, Skalering, RabbitMQ & Loki)",
+    "description": "Verificerer hele FitLife Digital Cloud-arkitekturen gennem API-Gatewayen (http://localhost:8000 eller https://<azure-fqdn>): 10 overvågede komponenter (/status inkl. Vault, Loki & Grafana), Defense-in-Depth JWT-afvisning i Gatewayen, Korrelations-ID, 2x horisontalt skaleret MemberService (+ PostgreSQL), ActivityService -> RabbitMQ -> FollowUpService og TrainingPlanService (+ PostgreSQL).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -16,7 +16,7 @@
   ],
   "item": [
     {
-      "name": "E2E-01 - Platform Observability: Alle komponenter er Healthy (/status)",
+      "name": "E2E-01 - Platform Observability: Alle 10 komponenter er Healthy + Vault & Correlation-ID (/status)",
       "event": [
         {
           "listen": "test",
@@ -24,8 +24,14 @@
             "type": "text/javascript",
             "exec": [
               "pm.test('Status er 200 OK', () => pm.response.to.have.status(200));",
-              "pm.test('Hele platformen melder Healthy', () => {",
-              "  pm.expect(pm.response.json().overallStatus).to.eql('Healthy');",
+              "const body = pm.response.json();",
+              "pm.test('Hele platformen (inkl. Vault, Loki & Grafana) melder Healthy', () => {",
+              "  pm.expect(body.overallStatus).to.eql('Healthy');",
+              "  pm.expect(body.vaultSecretsActive).to.eql(true);",
+              "  pm.expect(body.components.length).to.be.at.least(10);",
+              "});",
+              "pm.test('X-Correlation-ID header returneres fra Gatewayen', () => {",
+              "  pm.response.to.have.header('X-Correlation-ID');",
               "});"
             ]
           }
@@ -34,6 +40,26 @@
       "request": {
         "method": "GET",
         "url": "{{gatewayUrl}}/status"
+      }
+    },
+    {
+      "name": "E2E-01b - Sikkerhed (Defense in Depth): Gateway afviser uautentificerede kald med 401",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Uautentificeret kald afvises ved døren i API-Gatewayen (401 Unauthorized)', () => {",
+              "  pm.response.to.have.status(401);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "url": "{{gatewayUrl}}/api/followups/trainer/{{trainerId}}"
       }
     },
     {
@@ -70,7 +96,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('Samtykke gemt i PostgreSQL (204)', () => pm.response.to.have.status(204));"
+              "pm.test('Samtykke gemt i PostgreSQL (204)', () => pm.response.to.have.status(204));",
+              "pm.test('X-Served-By beviser aktiv replika bag load balancer', () => {",
+              "  pm.response.to.have.header('X-Served-By');",
+              "});"
             ]
           }
         }
@@ -113,7 +142,10 @@
       ],
       "request": {
         "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{theisToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
         "body": {
           "mode": "raw",
           "raw": "{ \"memberId\": \"{{theisId}}\", \"activityType\": \"Fuld krop\", \"occurredAtUtc\": \"{{fifteenDaysAgoUtc}}\" }"
@@ -122,7 +154,7 @@
       }
     },
     {
-      "name": "E2E-05 - ActivityService: Opdager at Theis har været inaktiv i 14+ dage",
+      "name": "E2E-05 - ActivityService: Opdager at Theis har været inaktiv i 14+ dage (publicerer til RabbitMQ)",
       "event": [
         {
           "listen": "test",
@@ -141,6 +173,7 @@
       ],
       "request": {
         "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{theisToken}}" }],
         "url": "{{gatewayUrl}}/members/{{theisId}}/status"
       }
     },
@@ -171,7 +204,7 @@
       }
     },
     {
-      "name": "E2E-07 - MemberService: Bekræft trænerrelation og aktivt samtykke på Theis",
+      "name": "E2E-07 - MemberService: Bekræft trænerrelation, GDPR-samtykke, X-Correlation-ID & X-Served-By",
       "event": [
         {
           "listen": "test",
@@ -183,6 +216,10 @@
               "pm.test('Theis tilhører Sara og har givet samtykke', () => {",
               "  pm.expect(member.trainerId).to.eql(pm.collectionVariables.get('trainerId'));",
               "  pm.expect(member.hasConsent).to.eql(true);",
+              "});",
+              "pm.test('Korrelations-ID og replika-ID propageres hele vejen gennem Gateway og MemberService', () => {",
+              "  pm.expect(pm.response.headers.get('X-Correlation-ID')).to.eql('e2e-trace-theis-001');",
+              "  pm.response.to.have.header('X-Served-By');",
               "});"
             ]
           }
@@ -190,8 +227,32 @@
       ],
       "request": {
         "method": "GET",
-        "header": [{ "key": "Authorization", "value": "Bearer {{trainerToken}}" }],
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{trainerToken}}" },
+          { "key": "X-Correlation-ID", "value": "e2e-trace-theis-001" }
+        ],
         "url": "{{gatewayUrl}}/api/members/{{theisId}}"
+      }
+    },
+    {
+      "name": "E2E-07b - MemberService (Resilient 2012-Adapter): Hent betalings- og nøglebriksstatus",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200 OK fra 2012 Anti-Corruption Layer', () => pm.response.to.have.status(200));",
+              "const status = pm.response.json();",
+              "pm.expect(status.isActive).to.eql(true);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{trainerToken}}" }],
+        "url": "{{gatewayUrl}}/api/members/{{theisId}}/membership-status"
       }
     },
     {
@@ -226,6 +287,7 @@
       ],
       "request": {
         "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{trainerToken}}" }],
         "url": "{{gatewayUrl}}/api/followups/trainer/{{trainerId}}"
       }
     },
@@ -245,7 +307,10 @@
       ],
       "request": {
         "method": "POST",
-        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{trainerToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
         "body": {
           "mode": "raw",
           "raw": "{ \"message\": \"Hej Theis – det er lidt siden, vi har set dig. Skal vi lave en kort genstartsuge sammen? Tre lette pas, du vælger dagene.\" }"
@@ -273,6 +338,7 @@
       ],
       "request": {
         "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{theisToken}}" }],
         "url": "{{gatewayUrl}}/api/followups/member/{{theisId}}"
       }
     },
