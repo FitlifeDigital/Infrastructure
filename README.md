@@ -85,9 +85,16 @@ flowchart TB
 
 ## Hurtig lokal opstart
 
+**macOS / Linux:**
 ```bash
 chmod +x clone-repos.sh
 ./clone-repos.sh
+docker compose up --build -d
+```
+
+**Windows (PowerShell):**
+```powershell
+powershell -ExecutionPolicy Bypass -File .\clone-repos.ps1
 docker compose up --build -d
 ```
 
@@ -112,8 +119,17 @@ Respons-headeren `X-Served-By` viser live, hvilken container-instans der betjent
 
 ## Deploy til Azure (med Azure Bicep IaC + Container Registry + HTTPS)
 
-### Trin 1: Provisionér Azure-infrastruktur med Bicep (fra din Mac)
-Kræver Azure CLI (`brew install azure-cli && az login`):
+### Trin 1: Provisionér Azure-infrastruktur med Bicep
+
+**Fra Windows (PowerShell):**
+```powershell
+winget install -e --id Microsoft.AzureCLI
+az login
+cd azure
+powershell -ExecutionPolicy Bypass -File .\deploy-bicep.ps1
+```
+
+**Fra macOS / Linux:**
 ```bash
 cd azure
 chmod +x deploy-bicep.sh
