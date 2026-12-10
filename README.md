@@ -135,14 +135,14 @@ cd azure
 chmod +x deploy-bicep.sh
 ./deploy-bicep.sh
 ```
-Scriptet validerer og deployer [main.bicep](azure/main.bicep), som automatisk opretter Resource Group, VNet, Network Security Group (kun port `22`, `80`, `443` og `8000`), Statisk IP med DNS-navn (`<label>.swedencentral.cloudapp.azure.com`) og Ubuntu 24.04 LTS VM med Docker forudinstalleret via `cloud-init`.
+Scriptet validerer og deployer [main.bicep](azure/main.bicep), som automatisk opretter Resource Group, VNet, Network Security Group (kun port `22`, `80`, `443` og `8000`), Statisk IP med DNS-navn (`<label>.norwayeast.cloudapp.azure.com`) og Ubuntu 24.04 LTS VM (`Standard_B2s_v2`) med Docker forudinstalleret via `cloud-init`.
 
 ### Trin 2: Start FitLife Digital + Let's Encrypt HTTPS på Azure-VM'en
 Log ind via `sshCommand`-outputtet fra Bicep og kør:
 ```bash
 git clone https://github.com/FitlifeDigital/Infrastructure.git
 cd Infrastructure
-bash deploy-azure.sh --domain <DIT-FQDN>.swedencentral.cloudapp.azure.com --email <DIN-EMAIL>
+bash deploy-azure.sh --domain <DIT-FQDN>.norwayeast.cloudapp.azure.com --email <DIN-EMAIL>
 ```
 Scriptet:
 1. Genererer kryptografisk stærke produktionshemmeligheder i `.env` (`chmod 600`) og indlæser dem i **HashiCorp Vault**.

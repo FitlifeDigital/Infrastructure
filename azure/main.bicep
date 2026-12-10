@@ -9,13 +9,18 @@ param location string = resourceGroup().location
 @description('Navn på den virtuelle container-host i Azure')
 param vmName string = 'vm-fitlife-prod'
 
-@description('VM-størrelse (2 vCPU / 8 GiB RAM anbefales til 14 containere inkl. Loki, Grafana & Vault)')
+@description('VM-størrelse (2 vCPU / 8 GiB RAM x64 — Standard_B2s_v2 har fri kvote i norwayeast på Azure for Students)')
 @allowed([
+  'Standard_B2s_v2'
+  'Standard_B2as_v2'
+  'Standard_B2ats_v2'
+  'Standard_B2ts_v2'
   'Standard_B2s'
   'Standard_B2ms'
   'Standard_D2s_v3'
+  'Standard_D2s_v5'
 ])
-param vmSize string = 'Standard_B2ms'
+param vmSize string = 'Standard_B2s_v2'
 
 @description('Administrator-brugernavn til SSH')
 param adminUsername string = 'azureuser'
