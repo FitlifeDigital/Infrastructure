@@ -63,7 +63,7 @@ FRONTEND_PORT=127.0.0.1:5100
 GATEWAY_PORT=8000
 TLS_DOMAIN=${DOMAIN_NAME:-fitlife-digital.cloudapp.azure.com}
 
-REGISTRY=ghcr.io/fitlifedigital
+REGISTRY=ghcr.io/fitlifedigital/infrastructure
 IDENTITY_TAG=latest
 MEMBER_TAG=latest
 ACTIVITY_TAG=latest
