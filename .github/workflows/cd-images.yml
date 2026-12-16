@@ -45,34 +45,45 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build, Tag & Push Semantically Versioned Images
+      - name: Build & Tag Semantically Versioned Images (all 8 containers)
         env:
           REG: ghcr.io/fitlifedigital/infrastructure
           REPO_URL: https://github.com/${{ github.repository }}
           VER: ${{ steps.semver.outputs.version }}
           SHA: ${{ steps.semver.outputs.sha }}
         run: |
-          build_and_push() {
+          build_image() {
             local NAME="$1"
             local CONTEXT="$2"
             local DOCKERFILE="$3"
-            echo "=== Building & pushing ${REG}/${NAME}:${VER} ==="
+            echo "=== Building ${REG}/${NAME}:${VER} ==="
             docker build -f "$DOCKERFILE" \
               --label "org.opencontainers.image.source=${REPO_URL}" \
               -t "${REG}/${NAME}:${VER}" \
               -t "${REG}/${NAME}:latest" \
               -t "${REG}/${NAME}:sha-${SHA}" \
               "$CONTEXT"
+          }
+
+          build_image "api-gateway"          "Infrastructure/ApiGateway" "Infrastructure/ApiGateway/Dockerfile"
+          build_image "nginx-proxy"          "Infrastructure/nginx"      "Infrastructure/nginx/Dockerfile"
+          build_image "identity-service"     "IdentityService"           "IdentityService/Dockerfile"
+          build_image "member-service"       "MemberService"             "MemberService/Dockerfile"
+          build_image "activity-service"     "ActivityService"           "ActivityService/Dockerfile"
+          build_image "followup-service"     "FollowUpService"           "FollowUpService/Dockerfile"
+          build_image "trainingplan-service" "TrainingPlanService"       "TrainingPlanService/Dockerfile"
+          build_image "frontend"             "FItlifeDigital"            "FItlifeDigital/Dockerfile"
+
+      - name: Push Images to GHCR (non-blocking if org package rights restrict push)
+        continue-on-error: true
+        env:
+          REG: ghcr.io/fitlifedigital/infrastructure
+          VER: ${{ steps.semver.outputs.version }}
+          SHA: ${{ steps.semver.outputs.sha }}
+        run: |
+          for NAME in api-gateway nginx-proxy identity-service member-service activity-service followup-service trainingplan-service frontend; do
+            echo "=== Pushing ${REG}/${NAME}:${VER} ==="
             docker push "${REG}/${NAME}:${VER}"
             docker push "${REG}/${NAME}:latest"
             docker push "${REG}/${NAME}:sha-${SHA}"
-          }
-
-          build_and_push "api-gateway"          "Infrastructure/ApiGateway" "Infrastructure/ApiGateway/Dockerfile"
-          build_and_push "nginx-proxy"          "Infrastructure/nginx"      "Infrastructure/nginx/Dockerfile"
-          build_and_push "identity-service"     "IdentityService"           "IdentityService/Dockerfile"
-          build_and_push "member-service"       "MemberService"             "MemberService/Dockerfile"
-          build_and_push "activity-service"     "ActivityService"           "ActivityService/Dockerfile"
-          build_and_push "followup-service"     "FollowUpService"           "FollowUpService/Dockerfile"
-          build_and_push "trainingplan-service" "TrainingPlanService"       "TrainingPlanService/Dockerfile"
-          build_and_push "frontend"             "FItlifeDigital"            "FItlifeDigital/Dockerfile"
+          done

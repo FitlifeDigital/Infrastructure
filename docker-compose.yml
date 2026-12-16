@@ -328,6 +328,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       Services__Identity: "http://api-gateway:8080"
       Services__Member: "http://api-gateway:8080"
+      Services__Activity: "http://api-gateway:8080"
       Services__FollowUp: "http://api-gateway:8080"
       Services__TrainingPlan: "http://api-gateway:8080"
       Jwt__Key: "${JWT_KEY:-FitlifeDigital-Dev-Secret-Key-2026-Min32Chars!}"
