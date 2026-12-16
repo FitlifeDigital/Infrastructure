@@ -74,8 +74,8 @@ resource publicIp 'Microsoft.Network/publicIPAddresses@2023-11-01' = {
 }
 
 // 2. Network Security Group — Princippet om mindste privilegium (Modul 10)
-// Kun port 22 (SSH), 80 (HTTP -> HTTPS redirect), 443 (HTTPS TLS) og 8000 (API-Gateway) er åbne.
-// PostgreSQL, RabbitMQ, Vault, Loki, Grafana og interne microservices er lukket mod internettet.
+// Kun port 22 (SSH), 80 (HTTP -> HTTPS redirect) og 443 (HTTPS TLS) er åbne mod internettet.
+// API-Gateway (:8000), PostgreSQL, RabbitMQ, Vault, Loki, Grafana og interne microservices er lukket mod internettet.
 resource nsg 'Microsoft.Network/networkSecurityGroups@2023-11-01' = {
   name: nsgName
   location: location
@@ -118,19 +118,6 @@ resource nsg 'Microsoft.Network/networkSecurityGroups@2023-11-01' = {
           sourcePortRange: '*'
           destinationAddressPrefix: '*'
           destinationPortRange: '443'
-        }
-      }
-      {
-        name: 'Allow-ApiGateway-8000'
-        properties: {
-          priority: 130
-          protocol: 'Tcp'
-          access: 'Allow'
-          direction: 'Inbound'
-          sourceAddressPrefix: '*'
-          sourcePortRange: '*'
-          destinationAddressPrefix: '*'
-          destinationPortRange: '8000'
         }
       }
     ]
