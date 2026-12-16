@@ -56,7 +56,6 @@ flowchart TB
     end
 
     Client -->|"HTTPS :443"| NGINX
-    Client -->|"REST :8000"| GW
     NGINX -->|"UI + WebSocket"| FE
     NGINX -->|"/api, /auth, /status"| GW
     FE -->|"REST + JWT"| GW
@@ -135,7 +134,7 @@ cd azure
 chmod +x deploy-bicep.sh
 ./deploy-bicep.sh
 ```
-Scriptet validerer og deployer [main.bicep](azure/main.bicep), som automatisk opretter Resource Group, VNet, Network Security Group (kun port `22`, `80`, `443` og `8000`), Statisk IP med DNS-navn (`<label>.norwayeast.cloudapp.azure.com`) og Ubuntu 24.04 LTS VM (`Standard_B2s_v2`) med Docker forudinstalleret via `cloud-init`.
+Scriptet validerer og deployer [main.bicep](azure/main.bicep), som automatisk opretter Resource Group, VNet, Network Security Group (kun port `22`, `80` og `443`), Statisk IP med DNS-navn (`<label>.norwayeast.cloudapp.azure.com`) og Ubuntu 24.04 LTS VM (`Standard_B2s_v2`) med Docker forudinstalleret via `cloud-init`.
 
 ### Trin 2: Start FitLife Digital + Let's Encrypt HTTPS på Azure-VM'en
 Log ind via `sshCommand`-outputtet fra Bicep og kør:
